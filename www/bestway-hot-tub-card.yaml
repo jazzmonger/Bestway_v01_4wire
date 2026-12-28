@@ -1,0 +1,19 @@
+# Example Lovelace card. Entity IDs are supplied here, not hardcoded in the JS.
+type: custom:bestway-hot-tub-card
+title: Bestway Hot Tub
+entities:
+  tnow: sensor.sun_room_bestway_hot_tub_tnow
+  tset: sensor.sun_room_bestway_hot_tub_tset
+  tset_number: number.sun_room_bestway_hot_tub_tset
+  tunit: sensor.sun_room_bestway_hot_tub_tunit
+  tunit_select: select.sun_room_bestway_hot_tub_tunit
+  bubbles: sensor.sun_room_bestway_hot_tub_bubbles
+  bubbles_select: select.sun_room_bestway_hot_tub_bubbles
+  power: switch.sun_room_bestway_hot_tub_power
+  heat: switch.sun_room_bestway_hot_tub_heat
+  filter: switch.sun_room_bestway_hot_tub_filter
+  locked: switch.sun_room_bestway_hot_tub_locked
+  power_state: binary_sensor.sun_room_bestway_hot_tub_power
+  heat_state: binary_sensor.sun_room_bestway_hot_tub_heat
+  filter_state: binary_sensor.sun_room_bestway_hot_tub_filter
+  locked_state: binary_sensor.sun_room_bestway_hot_tub_locked

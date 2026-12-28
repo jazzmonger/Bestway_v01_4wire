@@ -1,0 +1,323 @@
+# =============================================================================
+# FIRMWARE NOTES
+# 1) This firmware replaces the Bestway tub's onboard ESP32 Wi-Fi module and
+#    speaks Gizwits serial 9600 8N1 to the pump controller.
+# 2) Pin mapping for the XIAO ESP32-C3: D2 (GPIO4) is transmit only to the
+#    controller, D3 (GPIO5) is receive only from the controller. The S3 pinout
+#    picture in .cursor/rules/xiao-pin-mapping.mdc is WRONG for this C3 chip
+#    and must not be used.
+# 3) On boot after the command 01/02 handshake, the firmware sends a command 03
+#    action 01 write setting Tunit to Fahrenheit (byte 13 = 00) so the tub
+#    always defaults to Fahrenheit.
+# 4) Bubbles is a 3-level select (off=0, low=50, high=100), not a switch, and
+#    is NOT called "wave" or "jet".
+# 5) Jet entity was removed entirely.
+# 6) Command 04 action 03 frames are status replies and must be parsed by the
+#    same status decoder as command 03/05.
+# 7) The 80-byte frame limit was raised to 256 to accommodate the 188-byte
+#    command 02 device-info reply.
+# 8) Controller wire colors: 
+#    black is +5 volts, 
+#    yellow is ground, 
+#    white goes to D3 (GPIO5, receive from controller), 
+#    red goes to D2 (GPIO4, transmit to controller). 
+#    to controller). Red is transmit, not ground.
+# =============================================================================
+
+# =============================================================================
+# Bestway hot tub Gizwits UART decoder
+# Board : Seeed Studio XIAO ESP32-C3  (USB-C for power; logs over USB Serial JTAG)
+# Lines : D3/GPIO5  = UART1 RX only, controller/tub frames toward the XIAO
+#         D2/GPIO4  = UART0 TX only, command 01 handshake, command 06 ACKs, command 07 heartbeats
+#
+# HARDWARE
+#   * Common GND between the tub panel and the XIAO is required. Yellow is
+#     ground. Black is +5 V. Do not treat red as ground.
+#   * XIAO GPIOs are 3.3 V. If either panel line is 5 V, use a bidirectional
+#     level shifter. Do not feed 5 V into GPIO4/GPIO5.
+#   * Disconnect the original tub ESP32 before this firmware transmits.
+#   * GPIO5 is receive-only. GPIO4 is transmit-only. The pins are not shared.
+#
+# UART : 9600 baud, 8 data bits, no parity, 1 stop bit, idle HIGH
+# Frames are split on the Gizwits length field. An 8 ms idle still closes a
+# raw capture, so a glued 64-byte burst is logged and then decoded as a
+# 9-byte ACK plus a 55-byte status report.
+#
+# Logger uses USB Serial JTAG so UART0 and UART1 are both free.
+# First uart: block is UART0 TX on GPIO4. Second uart: block is UART1 RX GPIO5.
+#
+# Tnow/Tset native unit is Fahrenheit. Home Assistant must not treat the raw
+# MCU numbers as Celsius. The decoder publishes Fahrenheit values: when Tunit
+# is Fahrenheit the raw bytes go out unchanged; when Tunit is Celsius the
+# decoder converts C to F before publish. Status Tunit is flags0 bit 1
+# (byte 9 of the 55-byte command 04 frame). Write-frame Tunit is byte 13:
+# bit 0x02 = Celsius, 0x00 = Fahrenheit.
+# =============================================================================
+
+substitutions:
+  device_name: bestway-hot-tub
+  friendly_name: Bestway Hot Tub
+  tub_tx_pin: GPIO4    # D2, UART0 TX only, toward the controller
+  ctrl_rx_pin: GPIO5   # D3, UART1 RX only, listen for controller/tub frames
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  min_version: 2025.5.0
+  # ESP-IDF cannot compile from a folder whose path contains spaces.
+  build_path: /tmp/esphome-bestway-hot-tub
+  includes:
+    - tub_edge_sniffer.h
+  project:
+    name: jeffstevenson.bestway-hot-tub
+    version: "0.5.21"
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: |-
+            auto &p = tub::pubs();
+            p.water_temp = id(water_temp);
+            p.target_temp = id(target_temp);
+            p.tunit = id(tunit);
+            p.wave_level = id(wave_level);
+            p.power = id(power);
+            p.heater = id(heater);
+            p.filter = id(filter);
+            p.locked = id(locked);
+            p.power_switch = id(power_switch);
+            p.heat_switch = id(heat_switch);
+            p.filter_switch = id(filter_switch);
+            p.lock_switch = id(lock_switch);
+            p.tset_number = id(tset_number);
+            p.tunit_select = id(tunit_select);
+            p.bubbles_select = id(bubbles_select);
+        - logger.log:
+            level: INFO
+            format: "Gizwits decoder 0.5.21 boot Fahrenheit Tunit write, bubbles off/low/high 0/50/100, HA cmd 03 writes, cmd 04 status, UART1 RX GPIO5/D3, UART0 TX GPIO4/D2, 9600 8N1"
+
+esp32:
+  board: seeed_xiao_esp32c3
+  variant: esp32c3
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+  tx_buffer_size: 2048
+  logs:
+    uart: INFO
+    tub: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+  ap:
+    ssid: "Bestway Tub Fallback"
+    password: !secret wifi_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  include_internal: true
+  log: true
+
+# UART0: logger is on USB Serial JTAG, so the first uart bus is UART0.
+# UART0 is transmit-only on GPIO4. UART1 is receive-only on GPIO5.
+uart:
+  - id: uart_tx
+    tx_pin: ${tub_tx_pin}
+    baud_rate: 9600
+    data_bits: 8
+    parity: NONE
+    stop_bits: 1
+  - id: uart_rx
+    rx_pin: ${ctrl_rx_pin}
+    baud_rate: 9600
+    data_bits: 8
+    parity: NONE
+    stop_bits: 1
+    rx_buffer_size: 512
+
+interval:
+  - interval: 5ms
+    then:
+      - lambda: |-
+          tub::poll(id(uart_rx), id(uart_tx));
+
+sensor:
+  - platform: template
+    name: Tnow
+    id: water_temp
+    accuracy_decimals: 0
+    device_class: temperature
+    state_class: measurement
+    # Native Fahrenheit so HA publishes 66 as 66 °F, not 66 °C -> 150.8 °F.
+    unit_of_measurement: "°F"
+    icon: mdi:thermometer
+  - platform: template
+    name: Tset
+    id: target_temp
+    accuracy_decimals: 0
+    device_class: temperature
+    state_class: measurement
+    # Native Fahrenheit so HA publishes 104 as 104 °F, not 104 °C -> 219.2 °F.
+    unit_of_measurement: "°F"
+    icon: mdi:thermometer-chevron-up
+  - platform: template
+    name: Bubbles
+    id: wave_level
+    accuracy_decimals: 0
+    icon: mdi:chart-bubble
+
+text_sensor:
+  - platform: template
+    name: Tunit
+    id: tunit
+    icon: mdi:temperature-celsius
+
+binary_sensor:
+  - platform: template
+    name: Power
+    id: power
+    icon: mdi:power
+  - platform: template
+    name: Heat
+    id: heater
+    icon: mdi:heat-wave
+  - platform: template
+    name: Filter
+    id: filter
+    icon: mdi:pump
+  - platform: template
+    name: Locked
+    id: locked
+    icon: mdi:lock
+
+switch:
+  - platform: template
+    name: Power
+    id: power_switch
+    icon: mdi:power
+    optimistic: false
+    lambda: |-
+      if (id(power).has_state()) {
+        return id(power).state;
+      }
+      return {};
+    turn_on_action:
+      - lambda: tub::set_power(true);
+    turn_off_action:
+      - lambda: tub::set_power(false);
+  - platform: template
+    name: Heat
+    id: heat_switch
+    icon: mdi:heat-wave
+    optimistic: false
+    lambda: |-
+      if (id(heater).has_state()) {
+        return id(heater).state;
+      }
+      return {};
+    turn_on_action:
+      - lambda: tub::set_heater(true);
+    turn_off_action:
+      - lambda: tub::set_heater(false);
+  - platform: template
+    name: Filter
+    id: filter_switch
+    icon: mdi:pump
+    optimistic: false
+    lambda: |-
+      if (id(filter).has_state()) {
+        return id(filter).state;
+      }
+      return {};
+    turn_on_action:
+      - lambda: tub::set_filter(true);
+    turn_off_action:
+      - lambda: tub::set_filter(false);
+  - platform: template
+    name: Locked
+    id: lock_switch
+    icon: mdi:lock
+    optimistic: false
+    lambda: |-
+      if (id(locked).has_state()) {
+        return id(locked).state;
+      }
+      return {};
+    turn_on_action:
+      - lambda: tub::set_panel_lock(true);
+    turn_off_action:
+      - lambda: tub::set_panel_lock(false);
+
+number:
+  - platform: template
+    name: Tset
+    id: tset_number
+    icon: mdi:thermometer-chevron-up
+    min_value: 68
+    max_value: 104
+    step: 1
+    unit_of_measurement: "°F"
+    optimistic: false
+    lambda: |-
+      if (id(target_temp).has_state()) {
+        return id(target_temp).state;
+      }
+      return {};
+    set_action:
+      - lambda: tub::set_tset(x);
+
+select:
+  - platform: template
+    name: Tunit
+    id: tunit_select
+    icon: mdi:temperature-celsius
+    optimistic: false
+    options:
+      - Fahrenheit
+      - Celsius
+    lambda: |-
+      if (id(tunit).has_state()) {
+        return id(tunit).state;
+      }
+      return {};
+    set_action:
+      - lambda: tub::set_tunit_celsius(x == "Celsius");
+  - platform: template
+    name: Bubbles
+    id: bubbles_select
+    icon: mdi:chart-bubble
+    optimistic: false
+    options:
+      - "Off"
+      - Low
+      - High
+    lambda: |-
+      if (id(wave_level).has_state()) {
+        const float level = id(wave_level).state;
+        if (level >= 100) {
+          return std::string("High");
+        }
+        if (level > 0) {
+          return std::string("Low");
+        }
+        return std::string("Off");
+      }
+      return {};
+    set_action:
+      - lambda: tub::set_bubbles_name(x);

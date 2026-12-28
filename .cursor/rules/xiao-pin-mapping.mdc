@@ -1,0 +1,29 @@
+---
+description: XIAO ESP32-C3 pad-to-GPIO mapping for Bestway hot tub wiring
+alwaysApply: true
+---
+
+# XIAO pin mapping
+
+This board is a Seeed XIAO ESP32-C3. Use the official C3 pad mapping:
+
+- D0 = GPIO2
+- D1 = GPIO3
+- D2 = GPIO4
+- D3 = GPIO5
+- D4 = GPIO6
+- D5 = GPIO7
+- D6 = GPIO21
+- D7 = GPIO20
+- D8 = GPIO8
+- D9 = GPIO9
+- D10 = GPIO10
+
+The user-provided pinout picture is labeled XIAO-ESP32-S3. That S3 mapping is wrong for this C3 chip.
+
+Soldered UART receive wires:
+
+- Physical D2 = GPIO4 = UART0 RX
+- Physical D3 = GPIO5 = UART1 RX
+
+When editing YAML, headers, or comments, name both the pad and the C3 GPIO, for example `D2/GPIO4` and `D3/GPIO5`.
