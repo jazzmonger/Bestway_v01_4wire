@@ -257,6 +257,8 @@ struct Decoder {
   uint32_t status_read_ms{0};
   bool ha_status_refresh_pending{false};
   uint32_t last_ha_write_ms{0};
+  uint32_t last_status_poll_ms{0};
+  uint8_t ha_status_refresh_tries{0};
 };
 
 static const uint8_t DP_POWER = 0;
@@ -266,7 +268,10 @@ static const uint8_t DP_TSET = 8;
 static const uint8_t DP_HEAT = 9;
 static const uint8_t DP_FILTER = 10;
 static const uint8_t DP_WAVE = 11;
-static const uint32_t HA_STATUS_REFRESH_MS = 400;
+static const uint32_t HA_STATUS_REFRESH_MS = 120;
+static const uint32_t HA_STATUS_REFRESH_RETRY_MS = 350;
+static const uint8_t HA_STATUS_REFRESH_MAX_TRIES = 4;
+static const uint32_t STATUS_POLL_INTERVAL_MS = 2000;
 
 // Observed D1 command 07 spacing was about 62-73 s. GAgent also heartbeats
 // after about 55 s of idle MCU traffic, so 60 s sits inside both ranges.
@@ -520,9 +525,22 @@ inline void decode_frame(BusState &bus, const char *tag, const uint8_t *frame,
       payload_len >= 46) {
     StatusFields st = decode_status_bytes(payload + 1, payload_len - 1);
     if (st.valid) {
-      d.status = st;
-      d.have_status = true;
-      publish_status(st);
+      const bool stale_during_refresh =
+          d.ha_status_refresh_pending && d.have_status &&
+          (st.power != d.status.power || st.celsius != d.status.celsius ||
+           st.locked != d.status.locked || st.tset != d.status.tset ||
+           st.heat != d.status.heat || st.filter != d.status.filter ||
+           bubbles_level(st.wave) != bubbles_level(d.status.wave));
+      if (stale_during_refresh) {
+        ESP_LOGI("tub", "%s STATUS stale during HA refresh, keeping local state", tag);
+      } else {
+        d.status = st;
+        d.have_status = true;
+        d.ha_status_refresh_pending = false;
+        d.ha_status_refresh_tries = 0;
+        d.last_status_poll_ms = millis();
+        publish_status(st);
+      }
       ESP_LOGI("tub",
                "%s STATUS power=%d unit=%s lock=%d Tset=%u Tnow=%u heat=%u "
                "filter=%u wave=%u ver=%04X",
@@ -688,6 +706,46 @@ inline void send_status_read() {
   send_frame(frame, 10);
   ESP_LOGI("tub", "D0 TX PROBE status-read action=02 sn=%02X", d.control_sn);
   d.control_sn = static_cast<uint8_t>(d.control_sn + 1);
+  d.last_status_poll_ms = millis();
+}
+
+inline void apply_local_write(uint8_t datapoint, uint8_t value) {
+  auto &d = decoder();
+  if (!d.have_status) {
+    return;
+  }
+  if (datapoint == DP_POWER) {
+    d.status.power = value != 0;
+    if (value) {
+      d.status.flags0 = static_cast<uint8_t>(d.status.flags0 | 0x01);
+    } else {
+      d.status.flags0 = static_cast<uint8_t>(d.status.flags0 & ~0x01);
+    }
+  } else if (datapoint == DP_TUNIT) {
+    d.status.celsius = value != 0;
+    if (value) {
+      d.status.flags0 = static_cast<uint8_t>(d.status.flags0 | 0x02);
+    } else {
+      d.status.flags0 = static_cast<uint8_t>(d.status.flags0 & ~0x02);
+    }
+  } else if (datapoint == DP_LOCK) {
+    d.status.locked = value != 0;
+    if (value) {
+      d.status.flags0 = static_cast<uint8_t>(d.status.flags0 | 0x04);
+    } else {
+      d.status.flags0 = static_cast<uint8_t>(d.status.flags0 & ~0x04);
+    }
+  } else if (datapoint == DP_TSET) {
+    d.status.tset = value;
+  } else if (datapoint == DP_HEAT) {
+    d.status.heat = value;
+  } else if (datapoint == DP_FILTER) {
+    d.status.filter = value;
+  } else if (datapoint == DP_WAVE) {
+    d.status.wave = value;
+  }
+  d.status.valid = true;
+  publish_status(d.status);
 }
 
 inline void set_datapoint_flag(uint8_t flags[4], uint8_t id) {
@@ -769,7 +827,9 @@ inline void send_ctrl_write(uint8_t datapoint, uint8_t value) {
   ESP_LOGI("tub", "D0 TX CTRL write action=01 dp=%u val=%u sn=%02X", datapoint,
            value, d.control_sn);
   d.control_sn = static_cast<uint8_t>(d.control_sn + 1);
+  apply_local_write(datapoint, value);
   d.ha_status_refresh_pending = true;
+  d.ha_status_refresh_tries = 0;
   d.last_ha_write_ms = millis();
 }
 
@@ -849,12 +909,31 @@ inline void maybe_refresh_status_after_ha_write() {
   if (!d.ha_status_refresh_pending) {
     return;
   }
-  if ((millis() - d.last_ha_write_ms) < HA_STATUS_REFRESH_MS) {
+  const uint32_t wait_ms =
+      (d.ha_status_refresh_tries == 0) ? HA_STATUS_REFRESH_MS : HA_STATUS_REFRESH_RETRY_MS;
+  if ((millis() - d.last_ha_write_ms) < wait_ms) {
     return;
   }
-  d.ha_status_refresh_pending = false;
   send_status_read();
-  ESP_LOGI("tub", "D0 TX status-read after HA control write");
+  d.ha_status_refresh_tries = static_cast<uint8_t>(d.ha_status_refresh_tries + 1);
+  d.last_ha_write_ms = millis();
+  ESP_LOGI("tub", "D0 TX status-read after HA control write try=%u",
+           static_cast<unsigned>(d.ha_status_refresh_tries));
+  if (d.ha_status_refresh_tries >= HA_STATUS_REFRESH_MAX_TRIES) {
+    d.ha_status_refresh_pending = false;
+  }
+}
+
+inline void maybe_poll_status() {
+  auto &d = decoder();
+  if (!d.handshake_ok || !d.have_status || d.ha_status_refresh_pending) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (d.last_status_poll_ms != 0 && (now - d.last_status_poll_ms) < STATUS_POLL_INTERVAL_MS) {
+    return;
+  }
+  send_status_read();
 }
 
 inline void maybe_send_status_probe() {
@@ -974,6 +1053,7 @@ inline void poll(uart::UARTComponent *d0, uart::UARTComponent *d1_tx) {
   maybe_send_boot_fahrenheit();
   maybe_send_status_probe();
   maybe_refresh_status_after_ha_write();
+  maybe_poll_status();
   maybe_send_wifi_status();
   maybe_send_heartbeat();
 }

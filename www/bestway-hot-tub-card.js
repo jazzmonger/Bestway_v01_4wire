@@ -261,6 +261,7 @@
       this._hass = undefined;
       this._dragging = false;
       this._draftSet = undefined;
+      this._pending = {};
     }
 
     static getStubConfig() {
@@ -287,8 +288,9 @@
 
     set hass(hass) {
       this._hass = hass;
+      this._clearSettledPending();
       if (this._dragging) return;
-      this._draftSet = undefined;
+      if (this._pending.tset === undefined) this._draftSet = undefined;
       this._render();
     }
 
@@ -314,10 +316,41 @@
       this._hass.callService(domain, service, { entity_id: entityId, ...data });
     }
 
+    _pendingOn(key) {
+      if (this._pending[key] !== undefined) return this._pending[key];
+      return isOn(this._hass, this._eid(key));
+    }
+
+    _clearSettledPending() {
+      if (!this._hass) return;
+      for (const key of ["power", "heat", "filter", "locked"]) {
+        if (this._pending[key] === undefined) continue;
+        if (isOn(this._hass, this._eid(key)) === this._pending[key]) delete this._pending[key];
+      }
+      if (this._pending.bubbles !== undefined) {
+        const live = stateOf(this._hass, this._eid("bubbles_select"))?.state;
+        if (live === this._pending.bubbles) delete this._pending.bubbles;
+      }
+      if (this._pending.unit !== undefined) {
+        const live = stateOf(this._hass, this._eid("tunit_select"))?.state
+          || stateOf(this._hass, this._eid("tunit"))?.state;
+        if (live === this._pending.unit) delete this._pending.unit;
+      }
+      if (this._pending.tset !== undefined) {
+        const live = numState(this._hass, this._eid("tset_number")) ?? numState(this._hass, this._eid("tset"));
+        if (live !== undefined && Math.round(live) === Math.round(this._pending.tset)) {
+          delete this._pending.tset;
+        }
+      }
+    }
+
     _toggle(key) {
       const entityId = this._eid(key);
       if (!entityId) return;
-      this._call("switch", isOn(this._hass, entityId) ? "turn_off" : "turn_on", key);
+      const next = !this._pendingOn(key);
+      this._pending[key] = next;
+      this._render();
+      this._call("switch", next ? "turn_on" : "turn_off", key);
     }
 
     _tsetMeta() {
@@ -325,7 +358,7 @@
       const min = Number(st?.attributes?.min ?? 68);
       const max = Number(st?.attributes?.max ?? 104);
       const step = Number(st?.attributes?.step ?? 1);
-      const live = numState(this._hass, this._eid("tset_number")) ?? numState(this._hass, this._eid("tset"));
+      const live = this._pending.tset ?? numState(this._hass, this._eid("tset_number")) ?? numState(this._hass, this._eid("tset"));
       return { min, max, step, live };
     }
 
@@ -352,6 +385,7 @@
 
     _commitSet(value) {
       this._draftSet = value;
+      this._pending.tset = value;
       this._paintDial(value);
       this._call("number", "set_value", "tset_number", { value });
     }
@@ -415,9 +449,11 @@
       const tnow = numState(hass, ents.tnow);
       const meta = this._tsetMeta();
       const tset = this._draftSet ?? meta.live;
-      const unit = stateOf(hass, ents.tunit_select)?.state || stateOf(hass, ents.tunit)?.state || "Fahrenheit";
-      const bubbles = stateOf(hass, ents.bubbles_select)?.state || "Off";
-      const locked = isOn(hass, ents.locked) || isOn(hass, ents.locked_state);
+      const unit = this._pending.unit || stateOf(hass, ents.tunit_select)?.state || stateOf(hass, ents.tunit)?.state || "Fahrenheit";
+      const bubbles = this._pending.bubbles || stateOf(hass, ents.bubbles_select)?.state || "Off";
+      const locked = this._pending.locked !== undefined
+        ? this._pending.locked
+        : (isOn(hass, ents.locked) || isOn(hass, ents.locked_state));
       const unitLabel = unit === "Celsius" ? "°C" : "°F";
       const missing = ENTITY_FIELDS.filter(([key]) => {
         if (key.endsWith("_state")) return false;
@@ -457,9 +493,9 @@
               </div>
             </div>
             <div class="toggles">
-              <button class="toggle ${isOn(hass, ents.power) ? "on" : ""}" data-act="power" ?disabled=${!ents.power}>Power</button>
-              <button class="toggle ${isOn(hass, ents.heat) ? "on" : ""}" data-act="heat" ?disabled=${!ents.heat}>Heat</button>
-              <button class="toggle ${isOn(hass, ents.filter) ? "on" : ""}" data-act="filter" ?disabled=${!ents.filter}>Filter</button>
+              <button class="toggle ${this._pendingOn("power") ? "on" : ""}" data-act="power" ?disabled=${!ents.power}>Power</button>
+              <button class="toggle ${this._pendingOn("heat") ? "on" : ""}" data-act="heat" ?disabled=${!ents.heat}>Heat</button>
+              <button class="toggle ${this._pendingOn("filter") ? "on" : ""}" data-act="filter" ?disabled=${!ents.filter}>Filter</button>
             </div>
             <div class="section">
               <div class="muted">Bubbles</div>
@@ -486,10 +522,18 @@
       this.shadowRoot.querySelector("[data-act=heat]")?.addEventListener("click", () => this._toggle("heat"));
       this.shadowRoot.querySelector("[data-act=filter]")?.addEventListener("click", () => this._toggle("filter"));
       this.shadowRoot.querySelectorAll("[data-bubbles]").forEach((btn) => {
-        btn.addEventListener("click", () => this._call("select", "select_option", "bubbles_select", { option: btn.dataset.bubbles }));
+        btn.addEventListener("click", () => {
+          this._pending.bubbles = btn.dataset.bubbles;
+          this._render();
+          this._call("select", "select_option", "bubbles_select", { option: btn.dataset.bubbles });
+        });
       });
       this.shadowRoot.querySelectorAll("[data-unit]").forEach((btn) => {
-        btn.addEventListener("click", () => this._call("select", "select_option", "tunit_select", { option: btn.dataset.unit }));
+        btn.addEventListener("click", () => {
+          this._pending.unit = btn.dataset.unit;
+          this._render();
+          this._call("select", "select_option", "tunit_select", { option: btn.dataset.unit });
+        });
       });
       this._bindDial();
     }

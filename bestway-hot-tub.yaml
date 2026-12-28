@@ -70,7 +70,7 @@ esphome:
     - tub_edge_sniffer.h
   project:
     name: jeffstevenson.bestway-hot-tub
-    version: "0.5.21"
+    version: "0.5.22"
   on_boot:
     - priority: 600
       then:
@@ -93,7 +93,7 @@ esphome:
             p.bubbles_select = id(bubbles_select);
         - logger.log:
             level: INFO
-            format: "Gizwits decoder 0.5.21 boot Fahrenheit Tunit write, bubbles off/low/high 0/50/100, HA cmd 03 writes, cmd 04 status, UART1 RX GPIO5/D3, UART0 TX GPIO4/D2, 9600 8N1"
+            format: "Gizwits decoder 0.5.22 fast HA control publish, status poll 2s, boot Fahrenheit Tunit write, bubbles off/low/high 0/50/100, HA cmd 03 writes, cmd 04 status, UART1 RX GPIO5/D3, UART0 TX GPIO4/D2, 9600 8N1"
 
 esp32:
   board: seeed_xiao_esp32c3
