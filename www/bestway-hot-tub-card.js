@@ -217,7 +217,8 @@
       background: linear-gradient(180deg, #2aa8ad, #1b7d84);
       color: #062226;
     }
-    .missing { color: #f3d48a; font-size: 12px; margin-top: 8px; }
+    .missing, .offline { color: #f3d48a; font-size: 12px; margin-top: 8px; }
+    .offline { letter-spacing: 0.04em; }
     button {
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
@@ -233,6 +234,10 @@
   function isOn(hass, entityId) {
     const st = stateOf(hass, entityId);
     return !!st && (st.state === "on" || st.state === "On");
+  }
+
+  function isLiveState(st) {
+    return !!st && st.state !== "unavailable" && st.state !== "unknown" && st.state !== "";
   }
 
   function numState(hass, entityId) {
@@ -353,9 +358,18 @@
       return this._config.entities?.[key];
     }
 
+    _connected() {
+      if (!this._hass) return false;
+      const keys = ["power", "heat", "filter", "locked", "tset_number", "tunit_select", "bubbles_select"];
+      const ids = keys.map((key) => this._eid(key)).filter(Boolean);
+      if (!ids.length) return false;
+      return ids.every((entityId) => isLiveState(stateOf(this._hass, entityId)));
+    }
+
     _call(domain, service, key, data = {}) {
       const entityId = this._eid(key);
-      if (!this._hass || !entityId) return;
+      if (!this._hass || !entityId || !this._connected()) return;
+      if (!isLiveState(stateOf(this._hass, entityId))) return;
       this._hass.callService(domain, service, { entity_id: entityId, ...data });
     }
 
@@ -409,7 +423,7 @@
 
     _toggle(key) {
       const entityId = this._eid(key);
-      if (!entityId) return;
+      if (!entityId || !this._connected()) return;
       const next = !this._pendingOn(key);
       this._setPending(key, next);
       this._update();
@@ -447,6 +461,7 @@
     }
 
     _commitSet(value) {
+      if (!this._connected()) return;
       this._draftSet = value;
       this._setPending("tset", value);
       this._paintDial(value);
@@ -502,7 +517,7 @@
       };
 
       svg.addEventListener("pointerdown", (ev) => {
-        if (svg.classList.contains("disabled")) return;
+        if (svg.classList.contains("disabled") || !this._connected()) return;
         ev.preventDefault();
         this._dragging = true;
         svg.setPointerCapture?.(ev.pointerId);
@@ -516,7 +531,7 @@
 
     _handleClick(ev) {
       const btn = ev.target.closest("button");
-      if (!btn || btn.disabled) return;
+      if (!btn || btn.disabled || !this._connected()) return;
       if (btn.dataset.act === "lock") this._toggle("locked");
       else if (btn.dataset.act === "power") this._toggle("power");
       else if (btn.dataset.act === "heat") this._toggle("heat");
@@ -584,6 +599,7 @@
                 <button data-unit="Celsius">C</button>
               </div>
             </div>
+            <div class="offline" hidden>ESPHome disconnected</div>
             <div class="missing" hidden></div>
           </div>
         </ha-card>
@@ -607,6 +623,12 @@
       this._ensureDom();
       const hass = this._hass;
       const ents = this._config.entities || {};
+      const connected = this._connected();
+      if (!connected) {
+        this._pending = {};
+        this._pendingAt = {};
+        this._draftSet = undefined;
+      }
       const tnow = numState(hass, ents.tnow);
       const meta = this._tsetMeta();
       const tset = this._draftSet ?? meta.live;
@@ -628,14 +650,14 @@
       if (lockBtn) {
         lockBtn.classList.toggle("on", locked);
         lockBtn.textContent = locked ? "Locked" : "Unlocked";
-        lockBtn.disabled = !ents.locked;
+        lockBtn.disabled = !ents.locked || !connected;
       }
 
       const now = this.shadowRoot.querySelector(".now");
       if (now) now.innerHTML = `${tnow === undefined ? "--" : Math.round(tnow)}<small>${unitLabel}</small>`;
 
       const svg = this.shadowRoot.querySelector(".dial");
-      if (svg) svg.classList.toggle("disabled", !ents.tset_number);
+      if (svg) svg.classList.toggle("disabled", !ents.tset_number || !connected);
       this._paintDial(tset);
       const minEnd = this.shadowRoot.querySelector(".min-end");
       const maxEnd = this.shadowRoot.querySelector(".max-end");
@@ -645,17 +667,20 @@
       for (const key of ["power", "heat", "filter"]) {
         const btn = this.shadowRoot.querySelector(`[data-act=${key}]`);
         if (!btn) continue;
-        btn.classList.toggle("on", this._pendingOn(key));
-        btn.disabled = !ents[key];
+        btn.classList.toggle("on", connected && this._pendingOn(key));
+        btn.disabled = !ents[key] || !connected;
       }
       this.shadowRoot.querySelectorAll("[data-bubbles]").forEach((btn) => {
-        btn.classList.toggle("on", bubbles === btn.dataset.bubbles);
-        btn.disabled = !ents.bubbles_select;
+        btn.classList.toggle("on", connected && bubbles === btn.dataset.bubbles);
+        btn.disabled = !ents.bubbles_select || !connected;
       });
       this.shadowRoot.querySelectorAll("[data-unit]").forEach((btn) => {
-        btn.classList.toggle("on", unit === btn.dataset.unit);
-        btn.disabled = !ents.tunit_select;
+        btn.classList.toggle("on", connected && unit === btn.dataset.unit);
+        btn.disabled = !ents.tunit_select || !connected;
       });
+
+      const offlineEl = this.shadowRoot.querySelector(".offline");
+      if (offlineEl) offlineEl.hidden = connected || !hass;
 
       const missingEl = this.shadowRoot.querySelector(".missing");
       if (missingEl) {
