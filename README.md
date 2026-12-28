@@ -16,7 +16,7 @@ Yep, it was vibe coded with the hand set off the hook so I could have a conversa
 
 Finally. An ESPHome-based implementation of the V01 V02 Bestway Costco spa replacing the insanely frustrating existing ESP inside the controller. I added a high‑gain antenna and still it disconnected constantly from my Wi‑Fi network. As a bonus, it only talks to the Chinese cloud Intermittently, if youre lucky. 
 
-This is now completely local. Yes, it took me an entire day right after Christmas to do this, but it was worth it. All the other integrations were for older controllers with more wires, and/or not this one. The hardest part was figuring out the initialization sequence getting the ESP32 to talk to the main controller on boot up. A UART sniffer that I've used several times in the past proved its worth, once again.  
+This is now completely local. Yes, it took me an entire day right after Christmas to do this, but it was worth it. All the other integrations were for older controllers with more wires, and/or not this one. The hardest part was figuring out the initialization sequence getting the ESP32 to talk to the main controller on boot up. A UART sniffer that I've used several times in the past proved its worth, once again.  Let's see my other repository for this jewel. 
 
 ESPHome firmware and Home Assistant Lovelace card for a Bestway Airjet V01 hot tub. A Seeed XIAO ESP32-C3 (But any ESP, even an ESP8266 should work) replaces the tub Wi-Fi module and talks Gizwits serial at 9600 8N1 over a 4-wire controller link.
 
