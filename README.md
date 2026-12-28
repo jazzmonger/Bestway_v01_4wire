@@ -1,5 +1,7 @@
 # Bestway V01 4-wire
 
+Yep, it was vibe coded with the hand set off the hook so I could have a conversation with it literally all day long and direct it where it was going in all the wrong places.  But at least, Unlike some other vibe coding "experts", I know what the fu?k I'm doing. Just look at my other repositories and you'll understand. Thank God for Cursor AI, or now As it's called - Grok Build. 
+
 ![V01 egg-shaped Bestway controller](images/v01-egg-shaped-controller.png)
 
 *V01 egg-shaped Bestway controller*
