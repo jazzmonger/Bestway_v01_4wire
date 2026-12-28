@@ -69,7 +69,7 @@ esphome:
   includes:
     - tub_edge_sniffer.h
   project:
-    name: jeffstevenson.bestway-hot-tub
+    name: bestway-hot-tub
     version: "0.5.22"
   on_boot:
     - priority: 600
