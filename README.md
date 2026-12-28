@@ -10,7 +10,7 @@
 
 ![Original ESP32 Wi-Fi board](images/original-wifi-board.jpg)
 
-*Original ESP32 Wi-Fi board this firmware replaces*
+*Original ESP32 Wi-Fi board this firmware replaces Yeah, it's kind of mangled, but that's what happens when you figure this shit out. *
 
 Finally. An ESPHome-based implementation of the V01 V02 Bestway Costco spa replacing the insanely frustrating existing ESP inside the controller. I added a high‑gain antenna and still it disconnected constantly from my Wi‑Fi network. As a bonus, it only talks to the Chinese cloud Intermittently, if youre lucky. 
 
