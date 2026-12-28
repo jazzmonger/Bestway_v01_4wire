@@ -1,5 +1,17 @@
 # Bestway V01 4-wire
 
+![V01 egg-shaped Bestway controller](images/v01-egg-shaped-controller.png)
+
+*V01 egg-shaped Bestway controller*
+
+![V01 egg-shaped Bestway controller panel](images/v01-egg-shaped-controller-panel.png)
+
+*V01 egg-shaped Bestway controller panel*
+
+![Original ESP32 Wi-Fi board](images/original-wifi-board.jpg)
+
+*Original ESP32 Wi-Fi board this firmware replaces*
+
 ESPHome firmware and Home Assistant Lovelace card for a Bestway Airjet V01 hot tub. A Seeed XIAO ESP32-C3 replaces the tub Wi-Fi module and talks Gizwits serial at 9600 8N1 over a 4-wire controller link.
 
 ## Layout
