@@ -18,6 +18,9 @@ This is now completely local. Yes, it took me an entire day right after Christma
 
 ESPHome firmware and Home Assistant Lovelace card for a Bestway Airjet V01 hot tub. A Seeed XIAO ESP32-C3 (But any ESP, even an ESP8266 should work) replaces the tub Wi-Fi module and talks Gizwits serial at 9600 8N1 over a 4-wire controller link.
 
+<img width="439" height="579" alt="image" src="https://github.com/user-attachments/assets/43b4e4a1-7cdd-491b-8c73-1e10cb0c3746" />
+
+
 ## Layout
 
 - `bestway-hot-tub.yaml` — ESPHome firmware
