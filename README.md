@@ -15,6 +15,8 @@ Yep, it was AI assist coded with the hand set off the hook so I could have a con
 *Original ESP32 Wi-Fi board this firmware replaces Yeah, it's kind of mangled, but that's what happens when you figure this shit out. *
 
 Finally. An ESPHome-based implementation of the V01 V02 Bestway Costco spa replacing the insanely frustrating existing ESP inside the controller. I added a high‑gain antenna and still it disconnected constantly from my Wi‑Fi network. As a bonus, it only talks to the Chinese cloud Intermittently, if youre lucky, and stays on for days on end because it disconnects so often even when the AP is right next to it. 
+<img width="327" height="353" alt="image" src="https://github.com/user-attachments/assets/6ecb5ba9-5e45-4709-8fb5-1f7caad8f00f" />
+
 
 That all ends w/ this project.  Its ESPHome and completely local. Yes, it took me the better part of a day right after Christmas to do this, but it was worth it. All the other integrations were for older controllers with more wires, and/or not this one. The hardest part was figuring out the initialization sequence getting the ESP32 to complete the handshake to the main controller on boot up. A dual line UART sniffer that I've used several times in the past proved its worth, once again.  See my other repository for that jewel. 
 
