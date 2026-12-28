@@ -69,8 +69,8 @@ esphome:
   includes:
     - tub_edge_sniffer.h
   project:
-    name: bestway-hot-tub
-    version: "0.5.22"
+    name: jeffstevenson.bestway-hot-tub
+    version: "0.5.23"
   on_boot:
     - priority: 600
       then:
@@ -93,7 +93,7 @@ esphome:
             p.bubbles_select = id(bubbles_select);
         - logger.log:
             level: INFO
-            format: "Gizwits decoder 0.5.22 fast HA control publish, status poll 2s, boot Fahrenheit Tunit write, bubbles off/low/high 0/50/100, HA cmd 03 writes, cmd 04 status, UART1 RX GPIO5/D3, UART0 TX GPIO4/D2, 9600 8N1"
+            format: "Gizwits decoder 0.5.23 Wi-Fi RSSI and percent sensors, fast HA control publish, status poll 2s, boot Fahrenheit Tunit write, bubbles off/low/high 0/50/100, HA cmd 03 writes, cmd 04 status, UART1 RX GPIO5/D3, UART0 TX GPIO4/D2, 9600 8N1"
 
 esp32:
   board: seeed_xiao_esp32c3
@@ -181,6 +181,22 @@ sensor:
     id: wave_level
     accuracy_decimals: 0
     icon: mdi:chart-bubble
+  - platform: wifi_signal
+    name: WiFi RSSI
+    id: wifi_rssi
+    update_interval: 15s
+    accuracy_decimals: 0
+    icon: mdi:wifi
+  - platform: copy
+    source_id: wifi_rssi
+    name: WiFi Signal
+    id: wifi_percent
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    device_class: ""
+    icon: mdi:wifi-strength-2
 
 text_sensor:
   - platform: template

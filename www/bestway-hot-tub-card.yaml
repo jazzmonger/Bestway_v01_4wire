@@ -17,3 +17,5 @@ entities:
   heat_state: binary_sensor.sun_room_bestway_hot_tub_heat
   filter_state: binary_sensor.sun_room_bestway_hot_tub_filter
   locked_state: binary_sensor.sun_room_bestway_hot_tub_locked
+  wifi_rssi: sensor.sun_room_bestway_hot_tub_wifi_rssi
+  wifi_signal: sensor.sun_room_bestway_hot_tub_wifi_signal

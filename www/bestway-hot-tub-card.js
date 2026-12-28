@@ -17,6 +17,8 @@
  *     heat: switch.example_heat
  *     filter: switch.example_filter
  *     locked: switch.example_locked
+ *     wifi_rssi: sensor.example_wifi_rssi
+ *     wifi_signal: sensor.example_wifi_signal
  */
 (() => {
   const CARD_TAG = "bestway-hot-tub-card";
@@ -41,6 +43,8 @@
     ["heat_state", "Heat binary sensor"],
     ["filter_state", "Filter binary sensor"],
     ["locked_state", "Locked binary sensor"],
+    ["wifi_rssi", "Wi-Fi RSSI sensor"],
+    ["wifi_signal", "Wi-Fi signal percent sensor"],
   ];
 
   const STYLE = `
@@ -66,6 +70,12 @@
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: #9fd8de;
+    }
+    .wifi {
+      margin: -2px 0 10px;
+      color: #9fd8de;
+      font-size: 12px;
+      letter-spacing: 0.06em;
     }
     .lock {
       display: inline-flex;
@@ -562,6 +572,7 @@
               <div class="title"></div>
               <button class="lock" data-act="lock">Unlocked</button>
             </div>
+            <div class="wifi" hidden>Wi-Fi --</div>
             <div class="pool">
               <div class="now-label">Water</div>
               <div class="now">--<small>°F</small></div>
@@ -640,11 +651,25 @@
       const unitLabel = unit === "Celsius" ? "°C" : "°F";
       const missing = ENTITY_FIELDS.filter(([key]) => {
         if (key.endsWith("_state")) return false;
+        if (key === "wifi_rssi" || key === "wifi_signal") return false;
         return !ents[key];
       }).map(([, label]) => label);
 
       const title = this.shadowRoot.querySelector(".title");
       if (title) title.textContent = this._config.title || "Bestway Hot Tub";
+
+      const wifiEl = this.shadowRoot.querySelector(".wifi");
+      if (wifiEl) {
+        const showWifi = !!(ents.wifi_rssi || ents.wifi_signal);
+        wifiEl.hidden = !showWifi;
+        if (showWifi) {
+          const rssi = numState(hass, ents.wifi_rssi);
+          const pct = numState(hass, ents.wifi_signal);
+          const rssiText = rssi === undefined ? "-- dBm" : `${Math.round(rssi)} dBm`;
+          const pctText = pct === undefined ? "--%" : `${Math.round(pct)}%`;
+          wifiEl.textContent = `Wi-Fi ${rssiText} · ${pctText}`;
+        }
+      }
 
       const lockBtn = this.shadowRoot.querySelector("[data-act=lock]");
       if (lockBtn) {
