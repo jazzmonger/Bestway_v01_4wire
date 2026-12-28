@@ -23,6 +23,7 @@
   const EDITOR_TAG = "bestway-hot-tub-card-editor";
   const ARC_START = 135;
   const ARC_SWEEP = 270;
+  const PENDING_MS = 4000;
 
   const ENTITY_FIELDS = [
     ["tnow", "Water temperature"],
@@ -217,6 +218,10 @@
       color: #062226;
     }
     .missing { color: #f3d48a; font-size: 12px; margin-top: 8px; }
+    button {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
     button:disabled { opacity: 0.45; cursor: default; }
   `;
 
@@ -260,8 +265,23 @@
       this._config = {};
       this._hass = undefined;
       this._dragging = false;
+      this._pressing = false;
+      this._hassDirty = false;
       this._draftSet = undefined;
       this._pending = {};
+      this._pendingAt = {};
+      this._domReady = false;
+      this._onShadowClick = (ev) => this._handleClick(ev);
+      this._onPointerDown = () => {
+        this._pressing = true;
+      };
+      this._onPointerUp = () => {
+        this._pressing = false;
+        if (this._hassDirty && !this._dragging) {
+          this._hassDirty = false;
+          this._update();
+        }
+      };
     }
 
     static getStubConfig() {
@@ -276,6 +296,24 @@
       return document.createElement(EDITOR_TAG);
     }
 
+    connectedCallback() {
+      if (this._listenersBound) return;
+      this._listenersBound = true;
+      this.shadowRoot.addEventListener("click", this._onShadowClick);
+      this.shadowRoot.addEventListener("pointerdown", this._onPointerDown);
+      window.addEventListener("pointerup", this._onPointerUp);
+      window.addEventListener("pointercancel", this._onPointerUp);
+    }
+
+    disconnectedCallback() {
+      if (!this._listenersBound) return;
+      this._listenersBound = false;
+      this.shadowRoot.removeEventListener("click", this._onShadowClick);
+      this.shadowRoot.removeEventListener("pointerdown", this._onPointerDown);
+      window.removeEventListener("pointerup", this._onPointerUp);
+      window.removeEventListener("pointercancel", this._onPointerUp);
+    }
+
     setConfig(config) {
       if (!config) throw new Error("Invalid configuration");
       this._config = {
@@ -283,15 +321,20 @@
         ...config,
         entities: { ...(config.entities || {}) },
       };
-      this._render();
+      this._domReady = false;
+      this._ensureDom();
+      this._update();
     }
 
     set hass(hass) {
       this._hass = hass;
       this._clearSettledPending();
-      if (this._dragging) return;
+      if (this._dragging || this._pressing) {
+        this._hassDirty = true;
+        return;
+      }
       if (this._pending.tset === undefined) this._draftSet = undefined;
-      this._render();
+      this._update();
     }
 
     get hass() {
@@ -316,6 +359,11 @@
       this._hass.callService(domain, service, { entity_id: entityId, ...data });
     }
 
+    _setPending(key, value) {
+      this._pending[key] = value;
+      this._pendingAt[key] = Date.now();
+    }
+
     _pendingOn(key) {
       if (this._pending[key] !== undefined) return this._pending[key];
       return isOn(this._hass, this._eid(key));
@@ -323,23 +371,38 @@
 
     _clearSettledPending() {
       if (!this._hass) return;
+      const now = Date.now();
       for (const key of ["power", "heat", "filter", "locked"]) {
         if (this._pending[key] === undefined) continue;
-        if (isOn(this._hass, this._eid(key)) === this._pending[key]) delete this._pending[key];
+        if (isOn(this._hass, this._eid(key)) === this._pending[key]
+            || (now - (this._pendingAt[key] || 0)) > PENDING_MS) {
+          delete this._pending[key];
+          delete this._pendingAt[key];
+        }
       }
       if (this._pending.bubbles !== undefined) {
         const live = stateOf(this._hass, this._eid("bubbles_select"))?.state;
-        if (live === this._pending.bubbles) delete this._pending.bubbles;
+        if (live === this._pending.bubbles
+            || (now - (this._pendingAt.bubbles || 0)) > PENDING_MS) {
+          delete this._pending.bubbles;
+          delete this._pendingAt.bubbles;
+        }
       }
       if (this._pending.unit !== undefined) {
         const live = stateOf(this._hass, this._eid("tunit_select"))?.state
           || stateOf(this._hass, this._eid("tunit"))?.state;
-        if (live === this._pending.unit) delete this._pending.unit;
+        if (live === this._pending.unit
+            || (now - (this._pendingAt.unit || 0)) > PENDING_MS) {
+          delete this._pending.unit;
+          delete this._pendingAt.unit;
+        }
       }
       if (this._pending.tset !== undefined) {
         const live = numState(this._hass, this._eid("tset_number")) ?? numState(this._hass, this._eid("tset"));
-        if (live !== undefined && Math.round(live) === Math.round(this._pending.tset)) {
+        if ((live !== undefined && Math.round(live) === Math.round(this._pending.tset))
+            || (now - (this._pendingAt.tset || 0)) > PENDING_MS) {
           delete this._pending.tset;
+          delete this._pendingAt.tset;
         }
       }
     }
@@ -348,8 +411,8 @@
       const entityId = this._eid(key);
       if (!entityId) return;
       const next = !this._pendingOn(key);
-      this._pending[key] = next;
-      this._render();
+      this._setPending(key, next);
+      this._update();
       this._call("switch", next ? "turn_on" : "turn_off", key);
     }
 
@@ -385,7 +448,7 @@
 
     _commitSet(value) {
       this._draftSet = value;
-      this._pending.tset = value;
+      this._setPending("tset", value);
       this._paintDial(value);
       this._call("number", "set_value", "tset_number", { value });
     }
@@ -394,7 +457,7 @@
       const svg = this.shadowRoot?.querySelector(".dial");
       if (!svg) return;
       const { min, max } = this._tsetMeta();
-      const unit = stateOf(this._hass, this._eid("tunit_select"))?.state
+      const unit = this._pending.unit || stateOf(this._hass, this._eid("tunit_select"))?.state
         || stateOf(this._hass, this._eid("tunit"))?.state
         || "Fahrenheit";
       const unitLabel = unit === "Celsius" ? "°C" : "°F";
@@ -410,11 +473,15 @@
         knob.setAttribute("cy", y);
       }
       if (label) label.textContent = value === undefined ? `--${unitLabel}` : `${Math.round(value)}${unitLabel}`;
+      svg.setAttribute("aria-valuemin", String(min));
+      svg.setAttribute("aria-valuemax", String(max));
+      svg.setAttribute("aria-valuenow", value === undefined ? "" : String(Math.round(value)));
     }
 
     _bindDial() {
       const svg = this.shadowRoot?.querySelector(".dial");
-      if (!svg || svg.classList.contains("disabled")) return;
+      if (!svg || svg.dataset.bound === "1") return;
+      svg.dataset.bound = "1";
 
       const onMove = (ev) => {
         if (!this._dragging) return;
@@ -428,9 +495,14 @@
         svg.releasePointerCapture?.(ev.pointerId);
         const value = this._draftSet ?? this._valueFromPointer(ev, svg);
         this._commitSet(value);
+        if (this._hassDirty) {
+          this._hassDirty = false;
+          this._update();
+        }
       };
 
       svg.addEventListener("pointerdown", (ev) => {
+        if (svg.classList.contains("disabled")) return;
         ev.preventDefault();
         this._dragging = true;
         svg.setPointerCapture?.(ev.pointerId);
@@ -442,8 +514,97 @@
       svg.addEventListener("pointercancel", onUp);
     }
 
-    _render() {
+    _handleClick(ev) {
+      const btn = ev.target.closest("button");
+      if (!btn || btn.disabled) return;
+      if (btn.dataset.act === "lock") this._toggle("locked");
+      else if (btn.dataset.act === "power") this._toggle("power");
+      else if (btn.dataset.act === "heat") this._toggle("heat");
+      else if (btn.dataset.act === "filter") this._toggle("filter");
+      else if (btn.dataset.bubbles) {
+        this._setPending("bubbles", btn.dataset.bubbles);
+        this._update();
+        this._call("select", "select_option", "bubbles_select", { option: btn.dataset.bubbles });
+      } else if (btn.dataset.unit) {
+        this._setPending("unit", btn.dataset.unit);
+        this._update();
+        this._call("select", "select_option", "tunit_select", { option: btn.dataset.unit });
+      }
+    }
+
+    _ensureDom() {
+      if (!this.shadowRoot || this._domReady) return;
+      const ents = this._config.entities || {};
+      const meta = this._tsetMeta();
+      const [minX, minY] = polar(100, 108, 90, ARC_START);
+      const [maxX, maxY] = polar(100, 108, 90, ARC_START + ARC_SWEEP);
+
+      this.shadowRoot.innerHTML = `
+        <style>${STYLE}</style>
+        <ha-card>
+          <div class="wrap">
+            <div class="top">
+              <div class="title"></div>
+              <button class="lock" data-act="lock">Unlocked</button>
+            </div>
+            <div class="pool">
+              <div class="now-label">Water</div>
+              <div class="now">--<small>°F</small></div>
+              <div class="dial-wrap">
+                <svg class="dial" viewBox="0 0 200 200" role="slider"
+                     aria-label="Set temperature" aria-valuemin="${meta.min}" aria-valuemax="${meta.max}"
+                     aria-valuenow="">
+                  <path class="track" d="${arcPath(100, 108, 72, ARC_START, ARC_START + ARC_SWEEP)}"></path>
+                  <path class="fill" d="${arcPath(100, 108, 72, ARC_START, ARC_START + 0.1)}"></path>
+                  <circle class="knob" cx="100" cy="180" r="9"></circle>
+                  <text class="set-label" x="100" y="92" text-anchor="middle">SET</text>
+                  <text class="set-val" x="100" y="124" text-anchor="middle">--°F</text>
+                  <text class="ends min-end" x="${minX}" y="${minY + 4}" text-anchor="middle">${Math.round(meta.min)}</text>
+                  <text class="ends max-end" x="${maxX}" y="${maxY + 4}" text-anchor="middle">${Math.round(meta.max)}</text>
+                </svg>
+              </div>
+            </div>
+            <div class="toggles">
+              <button class="toggle" data-act="power">Power</button>
+              <button class="toggle" data-act="heat">Heat</button>
+              <button class="toggle" data-act="filter">Filter</button>
+            </div>
+            <div class="section">
+              <div class="muted">Bubbles</div>
+              <div class="pills">
+                <button class="pill" data-bubbles="Off">Off</button>
+                <button class="pill" data-bubbles="Low">Low</button>
+                <button class="pill" data-bubbles="High">High</button>
+              </div>
+            </div>
+            <div class="unit-row">
+              <div class="muted">Unit</div>
+              <div class="seg" role="group" aria-label="Temperature unit">
+                <button data-unit="Fahrenheit">F</button>
+                <button data-unit="Celsius">C</button>
+              </div>
+            </div>
+            <div class="missing" hidden></div>
+          </div>
+        </ha-card>
+      `;
+      this._domReady = true;
+      this._bindDial();
+      this.shadowRoot.querySelector("[data-act=lock]").disabled = !ents.locked;
+      this.shadowRoot.querySelector("[data-act=power]").disabled = !ents.power;
+      this.shadowRoot.querySelector("[data-act=heat]").disabled = !ents.heat;
+      this.shadowRoot.querySelector("[data-act=filter]").disabled = !ents.filter;
+      this.shadowRoot.querySelectorAll("[data-bubbles]").forEach((btn) => {
+        btn.disabled = !ents.bubbles_select;
+      });
+      this.shadowRoot.querySelectorAll("[data-unit]").forEach((btn) => {
+        btn.disabled = !ents.tunit_select;
+      });
+    }
+
+    _update() {
       if (!this.shadowRoot) return;
+      this._ensureDom();
       const hass = this._hass;
       const ents = this._config.entities || {};
       const tnow = numState(hass, ents.tnow);
@@ -459,83 +620,48 @@
         if (key.endsWith("_state")) return false;
         return !ents[key];
       }).map(([, label]) => label);
-      const ratio = tset === undefined ? 0 : (clamp(tset, meta.min, meta.max) - meta.min) / (meta.max - meta.min || 1);
-      const end = ARC_START + ARC_SWEEP * ratio;
-      const [kx, ky] = polar(100, 108, 72, end);
-      const [minX, minY] = polar(100, 108, 90, ARC_START);
-      const [maxX, maxY] = polar(100, 108, 90, ARC_START + ARC_SWEEP);
 
-      this.shadowRoot.innerHTML = `
-        <style>${STYLE}</style>
-        <ha-card>
-          <div class="wrap">
-            <div class="top">
-              <div class="title">${this._config.title || "Bestway Hot Tub"}</div>
-              <button class="lock ${locked ? "on" : ""}" data-act="lock" ?disabled=${!ents.locked}>
-                ${locked ? "Locked" : "Unlocked"}
-              </button>
-            </div>
-            <div class="pool">
-              <div class="now-label">Water</div>
-              <div class="now">${tnow === undefined ? "--" : Math.round(tnow)}<small>${unitLabel}</small></div>
-              <div class="dial-wrap">
-                <svg class="dial ${ents.tset_number ? "" : "disabled"}" viewBox="0 0 200 200" role="slider"
-                     aria-label="Set temperature" aria-valuemin="${meta.min}" aria-valuemax="${meta.max}"
-                     aria-valuenow="${tset === undefined ? "" : Math.round(tset)}">
-                  <path class="track" d="${arcPath(100, 108, 72, ARC_START, ARC_START + ARC_SWEEP)}"></path>
-                  <path class="fill" d="${arcPath(100, 108, 72, ARC_START, Math.max(ARC_START + 0.1, end))}"></path>
-                  <circle class="knob" cx="${kx}" cy="${ky}" r="9"></circle>
-                  <text class="set-label" x="100" y="92" text-anchor="middle">SET</text>
-                  <text class="set-val" x="100" y="124" text-anchor="middle">${tset === undefined ? "--" : Math.round(tset)}${unitLabel}</text>
-                  <text class="ends" x="${minX}" y="${minY + 4}" text-anchor="middle">${Math.round(meta.min)}</text>
-                  <text class="ends" x="${maxX}" y="${maxY + 4}" text-anchor="middle">${Math.round(meta.max)}</text>
-                </svg>
-              </div>
-            </div>
-            <div class="toggles">
-              <button class="toggle ${this._pendingOn("power") ? "on" : ""}" data-act="power" ?disabled=${!ents.power}>Power</button>
-              <button class="toggle ${this._pendingOn("heat") ? "on" : ""}" data-act="heat" ?disabled=${!ents.heat}>Heat</button>
-              <button class="toggle ${this._pendingOn("filter") ? "on" : ""}" data-act="filter" ?disabled=${!ents.filter}>Filter</button>
-            </div>
-            <div class="section">
-              <div class="muted">Bubbles</div>
-              <div class="pills">
-                ${["Off", "Low", "High"].map((level) => `
-                  <button class="pill ${bubbles === level ? "on" : ""}" data-bubbles="${level}" ?disabled=${!ents.bubbles_select}>${level}</button>
-                `).join("")}
-              </div>
-            </div>
-            <div class="unit-row">
-              <div class="muted">Unit</div>
-              <div class="seg" role="group" aria-label="Temperature unit">
-                <button class="${unit === "Fahrenheit" ? "on" : ""}" data-unit="Fahrenheit" ?disabled=${!ents.tunit_select}>F</button>
-                <button class="${unit === "Celsius" ? "on" : ""}" data-unit="Celsius" ?disabled=${!ents.tunit_select}>C</button>
-              </div>
-            </div>
-            ${missing.length ? `<div class="missing">Set entity IDs for: ${missing.join(", ")}</div>` : ""}
-          </div>
-        </ha-card>
-      `;
+      const title = this.shadowRoot.querySelector(".title");
+      if (title) title.textContent = this._config.title || "Bestway Hot Tub";
 
-      this.shadowRoot.querySelector("[data-act=lock]")?.addEventListener("click", () => this._toggle("locked"));
-      this.shadowRoot.querySelector("[data-act=power]")?.addEventListener("click", () => this._toggle("power"));
-      this.shadowRoot.querySelector("[data-act=heat]")?.addEventListener("click", () => this._toggle("heat"));
-      this.shadowRoot.querySelector("[data-act=filter]")?.addEventListener("click", () => this._toggle("filter"));
+      const lockBtn = this.shadowRoot.querySelector("[data-act=lock]");
+      if (lockBtn) {
+        lockBtn.classList.toggle("on", locked);
+        lockBtn.textContent = locked ? "Locked" : "Unlocked";
+        lockBtn.disabled = !ents.locked;
+      }
+
+      const now = this.shadowRoot.querySelector(".now");
+      if (now) now.innerHTML = `${tnow === undefined ? "--" : Math.round(tnow)}<small>${unitLabel}</small>`;
+
+      const svg = this.shadowRoot.querySelector(".dial");
+      if (svg) svg.classList.toggle("disabled", !ents.tset_number);
+      this._paintDial(tset);
+      const minEnd = this.shadowRoot.querySelector(".min-end");
+      const maxEnd = this.shadowRoot.querySelector(".max-end");
+      if (minEnd) minEnd.textContent = String(Math.round(meta.min));
+      if (maxEnd) maxEnd.textContent = String(Math.round(meta.max));
+
+      for (const key of ["power", "heat", "filter"]) {
+        const btn = this.shadowRoot.querySelector(`[data-act=${key}]`);
+        if (!btn) continue;
+        btn.classList.toggle("on", this._pendingOn(key));
+        btn.disabled = !ents[key];
+      }
       this.shadowRoot.querySelectorAll("[data-bubbles]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          this._pending.bubbles = btn.dataset.bubbles;
-          this._render();
-          this._call("select", "select_option", "bubbles_select", { option: btn.dataset.bubbles });
-        });
+        btn.classList.toggle("on", bubbles === btn.dataset.bubbles);
+        btn.disabled = !ents.bubbles_select;
       });
       this.shadowRoot.querySelectorAll("[data-unit]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          this._pending.unit = btn.dataset.unit;
-          this._render();
-          this._call("select", "select_option", "tunit_select", { option: btn.dataset.unit });
-        });
+        btn.classList.toggle("on", unit === btn.dataset.unit);
+        btn.disabled = !ents.tunit_select;
       });
-      this._bindDial();
+
+      const missingEl = this.shadowRoot.querySelector(".missing");
+      if (missingEl) {
+        missingEl.hidden = missing.length === 0;
+        missingEl.textContent = missing.length ? `Set entity IDs for: ${missing.join(", ")}` : "";
+      }
     }
   }
 
